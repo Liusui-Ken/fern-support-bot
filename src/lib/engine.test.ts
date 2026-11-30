@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { FaqIndex, newState, reply, type ConvState } from './engine.ts';
+import { DEFAULT_KB as kb } from './kb.ts';
+import { lookupOrder, searchProducts } from './tools.ts';
+import { stem, tokens } from './text.ts';
+
+const index = new FaqIndex(kb.faqs);
+
+/** Play a whole conversation through the engine, like the chat widget does. */
+function chat(...messages: string[]) {
+  let state: ConvState = newState();
+  return messages.map((m) => {
+    const r = reply(kb, state, m, index);
+    state = r.state;
+    return r.reply;
+  });
+}
+
+describe('answering from the knowledge base', () => {
+  // Why: the bot is only useful if everyday wordings land on the right answer, not just the
+  // exact FAQ title. These are phrasings real customers use.
+  const cases: [string, string][] = [
+    ['how long does delivery take', 'shipping-time'],
+    ['is shipping free?', 'shipping-cost'],
+    ['can I send it back', 'returns'],
+    ['I want a refund', 'returns'],
+    ['when will I get my money back', 'refund-time'],
+    ['my mug arrived cracked', 'damaged'],
+    ['do you ship to canada', 'international'],
+    ['can i pay with paypal', 'payment'],
+    ['is the mug dishwasher safe', 'care'],
+    ['how do i wash napkins', 'linen-care'],
+    ['can I change my address', 'change-order'],
+    ['are you open on weekends', 'hours'],
+    ['returns', 'returns'],
+  ];
+  it.each(cases)('“%s” → %s', (q, id) => {
+    const [r] = chat(q);
+    expect(r.intent).toBe('faq');
+    expect(r.sources).toEqual([id]);
+  });
+
+  it('asks which one was meant when a short question fits two answers, then answers the pick', () => {
+    // Why: guessing between "shipping cost" and "shipping time" is wrong half the time.
+    const [ask, answer] = chat('shipping', 'How much is shipping?');
+    expect(ask.intent).toBe('clarify');
+    expect(ask.suggestions).toEqual(expect.arrayContaining(['How much is shipping?', 'How long does shipping take?']));
+    expect(answer.sources).toEqual(['shipping-cost']);
+  });
+
+  it('reads a short follow-up in the light of the previous topic', () => {
+    const [, follow] = chat('how much is shipping?', 'what about express?');
+    expect(follow.sources).toEqual(['shipping-cost']);
+  });
+
+  it('does not bend an unrelated new question into the previous answer', () => {
+    const [, other] = chat('how much is shipping?', 'do you do engraving?');
+    expect(other.intent).toBe('fallback');
+  });
+
+  it('says it does not know instead of making something up, and offers a person after two misses', () => {
+    // Why: a confident wrong answer about a refund or a delivery date costs more than "I don't know".
+    const [first, second] = chat('what is the meaning of life', 'can you fix my bicycle');
+    expect(first.intent).toBe('fallback');
+    expect(first.text).toMatch(/not sure/);
+    expect(second.suggestions).toContain('Talk to a person');
+  });
+
+  it('hands over to a person whenever asked', () => {
+    const [r] = chat('can I talk to a real person please');
+    expect(r.handoff).toBe(true);
+  });
+});
+
+describe('orders', () => {
+  it('asks for the order number, then the email, then gives the status', () => {
+    const [askNo, askEmail, status] = chat('where is my order?', 'it is FW-10421', 'sam@example.com');
+    expect(askNo.text).toMatch(/order number/);
+    expect(askEmail.text).toMatch(/email/);
+    expect(status.text).toMatch(/shipped with UPS/);
+    expect(status.text).toContain('1Z999AA10123456784');
+  });
+
+  it('accepts everything in one message', () => {
+    const [r] = chat('status of order 10433, my email is alex@example.com');
+    expect(r.text).toMatch(/being prepared/);
+  });
+
+  it('never shows an order to someone with the wrong email, and says the same as for a wrong number', () => {
+    // Why: order numbers are sequential; without the email check anyone could read anyone's address and items.
+    const [, , wrongEmail] = chat('where is my order', 'FW-10421', 'attacker@example.com');
+    const [, , wrongNumber] = chat('where is my order', 'FW-19999', 'sam@example.com');
+    expect(wrongEmail.text).not.toMatch(/UPS|mug|1Z999/);
+    expect(wrongEmail.text).toBe(wrongNumber.text);
+    expect(lookupOrder(kb, 'FW-10421', 'attacker@example.com')).toEqual({ ok: false, reason: 'email-mismatch' });
+  });
+
+  it('keeps asking for the email instead of dropping the lookup', () => {
+    const [, , again] = chat('track my parcel', 'FW-10388', 'I am not sure');
+    expect(again.text).toMatch(/email/);
+  });
+
+  it('does not treat a general shipping question as an order lookup', () => {
+    const [r] = chat('how long does delivery take?');
+    expect(r.intent).toBe('faq');
+  });
+});
+
+describe('products', () => {
+  it('finds products by name and category, with price and stock', () => {
+    const [r] = chat('do you have candles?');
+    expect(r.intent).toBe('product');
+    expect(r.text).toMatch(/Beeswax taper candles, pair: \$18/);
+  });
+
+  it('tells customers when something is sold out or nearly gone', () => {
+    expect(searchProducts(kb, 'serving bowl')[0].name).toBe('Serving bowl, large');
+    const [r] = chat('how much is the serving bowl?');
+    expect(r.text).toMatch(/sold out/);
+  });
+});
+
+describe('text matching', () => {
+  it('treats plurals and -ing forms as the same word', () => {
+    expect(stem('plates')).toBe('plate');
+    expect(stem('shipping')).toBe('ship');
+    expect(tokens('Do you have the candles?')).toEqual(['candle']);
+  });
+});

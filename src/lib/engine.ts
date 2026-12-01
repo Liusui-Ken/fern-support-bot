@@ -111,7 +111,10 @@ const HUMAN = /\b(human|real person|a person|someone|agent|representative|operat
 const ORDER_WORDS = /\b(my order|order status|where is my|wheres my|track|tracking|has it shipped|did it ship|package|parcel|delivery status)\b/;
 const PRODUCT_WORDS = /\b(do you (have|sell|stock)|in stock|price of|how much (is|are|does)|cost of|sold out|available|looking for|recommend)\b/;
 
-const FOLLOW_UP = /^(and|but|also|what about|how about|what if|same for|ok and|and for|for|to|via|with)\b/;
+/** Words that ask about the product itself ("tell me about the napkins", "mug colors"). */
+const ABOUT_PRODUCT = new Set(tokens('tell show info more details price cost size colors material made look like much many big come available long last'));
+
+const FOLLOW_UP =/^(and|but|also|what about|how about|what if|same for|ok and|and for|for|to|via|with)\b/;
 
 const DEFAULT_SUGGESTIONS = ['Where is my order?', 'Return policy', 'Shipping costs', 'Talk to a person'];
 
@@ -177,9 +180,32 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
   const faqs = index.search(message);
   const top = faqs[0];
   const need = bar(message);
-  if (products.length && (has(text, PRODUCT_WORDS) || !top || top.score < need)) {
+  const showProducts = () => {
     const best = products.slice(0, has(text, /\b(what|which|show|any)\b/) ? 4 : 2);
     return out({ text: `Here’s what we have:\n${describeProducts(best)}`, intent: 'product', suggestions: ['Shipping costs', 'Do you offer gift wrapping?', 'How do I care for stoneware?'] }, { misses: 0 });
+  };
+  // A product name in the message doesn't make it a product question: "can I return a mug?" is
+  // about returns. Take the product words out and read what is left.
+  let unknownTopic = false;
+  if (products.length) {
+    const productWords = new Set(products.flatMap((p) => [...tokens(p.name), ...tokens(p.category)]));
+    // Words the product's own description answers ("food safe", "burn") also count as asking about it.
+    const described = new Set(products.slice(0, 2).flatMap((p) => tokens(p.description)));
+    const rest = tokens(message).filter((w) => !productWords.has(w) && !described.has(w) && !ABOUT_PRODUCT.has(w));
+    if (!rest.length) return showProducts();
+    const [r] = index.search(rest.join(' '));
+    // An answer whose question names one kind of product ("How do I care for stoneware?") must not
+    // be given for another: the olive wood board must not be told it's dishwasher safe.
+    const shopWords = new Set(kb.products.flatMap((p) => [...tokens(p.name), ...tokens(p.category)]));
+    const fits = (f: Faq) => {
+      const about = tokens(f.question).filter((w) => shopWords.has(w));
+      return !about.length || about.some((w) => productWords.has(w));
+    };
+    if (r && r.score >= bar(rest.join(' ')) && fits(r.faq)) return faqAnswer(r.faq, index, s);
+    if (has(text, PRODUCT_WORDS)) return showProducts();
+    // Asking something about a product that the knowledge base doesn't cover ("engraving"):
+    // a product listing would read as "yes", so it's a "don't know".
+    if (!top || top.score < need || !fits(top.faq)) unknownTopic = true;
   }
 
   // ---- FAQ
@@ -191,7 +217,7 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     if (prev) matches = index.search(`${message} ${prev.question}`);
   }
   const [m1, m2] = matches;
-  if (m1 && m1.score >= need) {
+  if (m1 && m1.score >= need && !unknownTopic) {
     if (m2 && m2.score >= need && m2.score / m1.score >= CLOSE && m1.faq.id !== state.lastTopic) {
       const options = [m1.faq.question, m2.faq.question];
       return out({ text: 'Just to be sure I give you the right answer, do you mean:', intent: 'clarify', suggestions: options, sources: [m1.faq.id, m2.faq.id] }, { pending: { kind: 'clarify', options } });

@@ -118,6 +118,42 @@ describe('products', () => {
     const [r] = chat('how much is the serving bowl?');
     expect(r.text).toMatch(/sold out/);
   });
+
+  it('answers the question about a product, not just the product name', () => {
+    // Why: "can I return a mug?" is a returns question. Answering with the mug's price looks like
+    // the bot didn't read the question, on the most common thing customers ask.
+    const [r] = chat('can I return a mug?');
+    expect(r.intent).toBe('faq');
+    expect(r.sources).toEqual(['returns']);
+  });
+
+  it('does not answer an unknown service with a product listing', () => {
+    // Why: "do you do engraving on the boards?" listing the board's price reads as "yes, we engrave".
+    // The shop never said that, so the honest answer is "I don't know".
+    const [r] = chat('do you do engraving on the boards?');
+    expect(r.intent).toBe('fallback');
+  });
+
+  it('does not give care advice written for another material', () => {
+    // Why: the stoneware answer says "dishwasher safe"; told about the olive wood board, that ruins it.
+    for (const q of ['how do I clean the serving board', 'is the olive board food safe']) {
+      const [r] = chat(q);
+      expect(r.sources).not.toContain('care');
+    }
+    expect(chat('is the mug microwave safe')[0].sources).toEqual(['care']);
+  });
+
+  it('answers a policy question even when it starts like a product question', () => {
+    expect(chat('do you sell mugs wholesale')[0].sources).toEqual(['wholesale']);
+  });
+
+  it('still shows products when the customer just names one', () => {
+    expect(chat('olive wood board')[0].intent).toBe('product');
+    expect(chat('tell me about the linen napkins')[0].intent).toBe('product');
+    // The description answers these; "how long" must not turn into the shipping-time answer.
+    expect(chat('how long do the candles burn')[0].text).toMatch(/8-hour burn/);
+    expect(chat('is the olive board food safe')[0].text).toMatch(/food-safe oil finish/);
+  });
 });
 
 describe('text matching', () => {

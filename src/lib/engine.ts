@@ -52,6 +52,20 @@ export interface Match {
   score: number;
 }
 
+/** Edit distance where swapping two neighbouring letters ("retrun") counts as one edit. */
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
 /** BM25F-style: question and keywords count fully, the answer text at 35 %. */
 export class FaqIndex {
   private docs: Doc[];
@@ -71,8 +85,20 @@ export class FaqIndex {
     this.avgBody = this.docs.reduce((t, d) => t + d.body.len, 0) / n;
   }
 
+  /**
+   * Customers type fast: "retrun", "dishwaser", "delivry". A word the knowledge base doesn't
+   * contain is read as the one known word it is a single slip away from. Only for words of five
+   * letters or more, only with the same first letter (typos rarely hit it, while "candle" and
+   * "handle" are different words), and only when exactly one known word is that close.
+   */
+  private correct(w: string): string {
+    if (w.length < 5 || this.df.has(w)) return w;
+    const near = [...this.df.keys()].filter((v) => v[0] === w[0] && Math.abs(v.length - w.length) <= 1 && editDistance(v, w) === 1);
+    return near.length === 1 ? near[0] : w;
+  }
+
   search(query: string): Match[] {
-    const q = [...new Set(tokens(query))];
+    const q = [...new Set(tokens(query).map((w) => this.correct(w)))];
     const text = normalize(query);
     const N = this.docs.length;
     const k1 = 1.4;
@@ -203,10 +229,13 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     const [r] = index.search(rest.join(' '));
     // An answer whose question names one kind of product ("How do I care for stoneware?") must not
     // be given for another: the olive wood board must not be told it's dishwasher safe.
+    // Only when a product is actually named: "is it dishwasher safe?" names none, even though
+    // "safe" appears in a board's description ("food safe").
     const shopWords = new Set(kb.products.flatMap((p) => [...tokens(p.name), ...tokens(p.category)]));
+    const named = tokens(message).some((w) => shopWords.has(w));
     const fits = (f: Faq) => {
       const about = tokens(f.question).filter((w) => shopWords.has(w));
-      return !about.length || about.some((w) => productWords.has(w));
+      return !named || !about.length || about.some((w) => productWords.has(w));
     };
     if (r && r.score >= bar(rest.join(' ')) && fits(r.faq)) return faqAnswer(r.faq, index, s);
     if (has(text, PRODUCT_WORDS)) return showProducts();

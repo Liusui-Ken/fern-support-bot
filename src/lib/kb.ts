@@ -78,12 +78,12 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'returns',
       question: 'What is your return policy?',
       answer: 'You can return unused items within 30 days of delivery for a full refund. Start a return at fernwood.example/returns with your order number. Return shipping is free in the US. Sale items and personalised pieces can’t be returned.',
-      keywords: ['return', 'send back', 'send it back', 'want a refund', 'get a refund', 'exchange', '30 days', 'unwanted', 'change my mind'],
+      keywords: ['return', 'send back', 'send it back', 'want a refund', 'get a refund', 'want my money back', 'exchange', '30 days', 'unwanted', 'change my mind'],
     },
     {
       id: 'refund-time',
       question: 'When will I get my refund?',
-      answer: 'Refunds go back to your original payment method within 5 business days of the return reaching us. You’ll get an email when it’s processed.',
+      answer: 'Refunds go back to your original payment method within 5 business days of the return reaching us. You’ll get an email when it’s processed. To start a return, go to fernwood.example/returns with your order number.',
       keywords: ['refund', 'money back', 'refund status', 'credited', 'when will i get', 'how long refund', 'refunds take', 'refund take'],
     },
     {
@@ -132,7 +132,7 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'hours',
       question: 'When is your team available?',
       answer: 'Our customer team works Monday to Friday, 9am to 6pm Pacific. I’m here around the clock, and messages sent over the weekend are answered first thing Monday.',
-      keywords: ['open', 'hours', 'weekend', 'saturday', 'sunday', 'holiday', 'available', 'closed'],
+      keywords: ['open', 'open today', 'opening hours', 'what time', 'close', 'closed', 'hours', 'today', 'weekend', 'saturday', 'sunday', 'holiday', 'available'],
     },
     {
       id: 'contact',

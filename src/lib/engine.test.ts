@@ -193,3 +193,41 @@ describe('text matching', () => {
     expect(tokens('Do you have the candles?')).toEqual(['candle']);
   });
 });
+
+describe('the way customers actually type', () => {
+  // Why: real chat messages have typos and leave things out. Each of these got "I'm not sure" or,
+  // worse, a confident wrong answer before.
+  const cases: [string, string][] = [
+    ['can i retrun this', 'returns'],
+    ['dishwaser safe?', 'care'],
+    ['is it dishwasher safe', 'care'],
+    ['what time do you close', 'hours'],
+    ['are you open today', 'hours'],
+  ];
+  it.each(cases)('“%s” → %s', (q, id) => {
+    const [r] = chat(q);
+    expect(r.intent).toBe('faq');
+    expect(r.sources).toEqual([id]);
+  });
+
+  it('never answers "what time do you close" with shipping times', () => {
+    expect(chat('what time do you close')[0].sources).not.toContain('shipping-time');
+  });
+
+  it('tells someone who wants their money back how to start a return', () => {
+    expect(chat('i want my money back')[0].text).toMatch(/fernwood\.example\/returns/);
+    expect(chat('refund pls')[0].text).toMatch(/fernwood\.example\/returns/);
+  });
+
+  it('still keeps one product’s care advice away from another when the product is named', () => {
+    // The wooden board must not be told it's dishwasher safe because stoneware is.
+    const [r] = chat('is the olive wood board dishwasher safe');
+    expect(r.sources).not.toContain('care');
+  });
+
+  it('only fixes slips of one letter, never turns a different word into a known one', () => {
+    // "bicycle", "engraving" are simply not covered; a guess would be a made-up answer.
+    expect(chat('can you fix my bicycle')[0].intent).toBe('fallback');
+    expect(chat('do you do engraving?')[0].intent).toBe('fallback');
+  });
+});

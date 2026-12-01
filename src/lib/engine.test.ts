@@ -100,6 +100,15 @@ describe('orders', () => {
     expect(again.text).toMatch(/email/);
   });
 
+  it('answers "can I cancel my order?" from the FAQ instead of asking for an order number', () => {
+    // Why: the answer is the same for every order; asking for a number first is a pointless detour.
+    for (const q of ['can I cancel my order?', 'can I change my order?']) expect(chat(q)[0].sources).toEqual(['change-order']);
+  });
+
+  it('still looks the order up when the customer asks where theirs is', () => {
+    for (const q of ['has my order shipped yet?', 'my package hasn’t arrived']) expect(chat(q)[0].text).toMatch(/order number/);
+  });
+
   it('does not treat a general shipping question as an order lookup', () => {
     const [r] = chat('how long does delivery take?');
     expect(r.intent).toBe('faq');
@@ -141,6 +150,16 @@ describe('products', () => {
       expect(r.sources).not.toContain('care');
     }
     expect(chat('is the mug microwave safe')[0].sources).toEqual(['care']);
+  });
+
+  it('reads "do you sell X?" as asking for X, not as the wholesale question', () => {
+    // Why: "do you sell candles?" used to get "We do. Shops and restaurants can apply for a wholesale
+    // account", a confident answer to a question nobody asked.
+    for (const [q, name] of [['do you sell candles?', /Beeswax taper candles/], ['do you sell gift cards?', /Gift card/]] as const) {
+      const [r] = chat(q);
+      expect(r.sources).not.toContain('wholesale');
+      expect(r.text).toMatch(name);
+    }
   });
 
   it('answers a policy question even when it starts like a product question', () => {

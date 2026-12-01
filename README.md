@@ -41,7 +41,7 @@
 ```bash
 npm install
 npm run dev            # browser-only demo at http://localhost:5173
-npm test               # 43 tests
+npm test               # 46 tests
 ```
 
 ### Server (Claude, LINE, Discord)
@@ -65,7 +65,7 @@ How live mode works: the Messages API with a cached system prompt built from the
 
 ## Tests
 
-43 tests, each stating why it matters: everyday phrasings land on the right answer, questions *about* a product answered as such ("can I return a mug?" → returns, never another material's care advice), clarifying questions, no bending of unrelated questions into the last topic, "I don't know" over guessing, the order email check (also inside the Claude tool loop, with a scripted API stand-in), no order data in the model's instructions, LINE and Discord signature checks, streaming and conversation memory, the staff password, and the fallback when the AI service is down.
+46 tests, each stating why it matters: everyday phrasings land on the right answer, questions *about* a product answered as such ("can I return a mug?" → returns, "do you sell candles?" → the candles, never another material's care advice), "can I cancel my order?" answered without an order lookup, clarifying questions, no bending of unrelated questions into the last topic, "I don't know" over guessing, the order email check (also inside the Claude tool loop, with a scripted API stand-in), no order data in the model's instructions, LINE and Discord signature checks, streaming and conversation memory, the staff password, and the fallback when the AI service is down.
 
 ## Tech
 

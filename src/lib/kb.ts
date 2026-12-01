@@ -59,7 +59,8 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'shipping-time',
       question: 'How long does shipping take?',
       answer: 'Orders ship within 1–2 business days. Standard delivery in the US takes 3–5 business days after that; Express takes 1–2. You’ll get a tracking link by email as soon as your order ships.',
-      keywords: ['delivery', 'arrive', 'how long', 'when will', 'days', 'ship time', 'dispatch'],
+      // Not 'how long' / 'when will': every kind of question starts that way ("how long do refunds take").
+      keywords: ['delivery', 'arrive', 'delivery time', 'days', 'ship time', 'dispatch'],
     },
     {
       id: 'shipping-cost',
@@ -71,7 +72,7 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'international',
       question: 'Do you ship internationally?',
       answer: 'Yes, we ship to Canada, the UK, the EU, Australia and Japan. International delivery takes 7–14 business days and costs are shown at checkout. Import duties may be charged by your country on delivery.',
-      keywords: ['international', 'overseas', 'canada', 'uk', 'europe', 'australia', 'japan', 'abroad', 'customs', 'duties'],
+      keywords: ['international', 'overseas', 'canada', 'uk', 'europe', 'germany', 'australia', 'japan', 'abroad', 'customs', 'duties'],
     },
     {
       id: 'returns',
@@ -83,13 +84,13 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'refund-time',
       question: 'When will I get my refund?',
       answer: 'Refunds go back to your original payment method within 5 business days of the return reaching us. You’ll get an email when it’s processed.',
-      keywords: ['refund', 'money back', 'refund status', 'credited', 'when will i get', 'how long refund'],
+      keywords: ['refund', 'money back', 'refund status', 'credited', 'when will i get', 'how long refund', 'refunds take', 'refund take'],
     },
     {
       id: 'damaged',
       question: 'My item arrived damaged. What should I do?',
       answer: 'I’m sorry about that! Please send a photo of the damage and your order number to help@fernwood.example within 7 days of delivery, and we’ll send a replacement or a full refund, whichever you prefer. You don’t need to send the broken item back.',
-      keywords: ['damaged', 'broken', 'cracked', 'chipped', 'defective', 'faulty', 'arrived broken', 'wrong item'],
+      keywords: ['damaged', 'broken', 'cracked', 'chipped', 'defective', 'faulty', 'arrived broken', 'came broken', 'came chipped', 'came damaged', 'wrong item'],
     },
     {
       id: 'change-order',
@@ -125,7 +126,7 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'wholesale',
       question: 'Do you sell wholesale?',
       answer: 'We do. Shops and restaurants can apply for a wholesale account at fernwood.example/wholesale; we reply within 3 business days.',
-      keywords: ['wholesale', 'bulk', 'business', 'restaurant', 'trade', 'large order'],
+      keywords: ['wholesale', 'bulk', 'buy in bulk', 'business', 'restaurant', 'cafe', 'trade', 'large order'],
     },
     {
       id: 'hours',
@@ -137,7 +138,7 @@ export const DEFAULT_KB: KnowledgeBase = {
       id: 'contact',
       question: 'How can I contact a person?',
       answer: 'Our team is available Monday to Friday, 9am to 6pm Pacific, at help@fernwood.example. I can also pass this conversation to them right now if you like.',
-      keywords: ['human', 'person', 'agent', 'talk to someone', 'staff', 'support team', 'phone', 'call'],
+      keywords: ['human', 'person', 'agent', 'talk to someone', 'staff', 'support team', 'phone', 'phone number', 'call', 'reach', 'reach you', 'contact you'],
     },
   ],
   products: [

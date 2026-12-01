@@ -33,6 +33,11 @@ describe('answering from the knowledge base', () => {
     ['can I change my address', 'change-order'],
     ['are you open on weekends', 'hours'],
     ['returns', 'returns'],
+    ['how long do refunds take', 'refund-time'],
+    ['do you deliver to germany', 'international'],
+    ['the vase came chipped', 'damaged'],
+    ['whats your phone number', 'contact'],
+    ['i own a cafe, can i buy in bulk', 'wholesale'],
   ];
   it.each(cases)('“%s” → %s', (q, id) => {
     const [r] = chat(q);
@@ -107,6 +112,12 @@ describe('orders', () => {
 
   it('still looks the order up when the customer asks where theirs is', () => {
     for (const q of ['has my order shipped yet?', 'my package hasn’t arrived']) expect(chat(q)[0].text).toMatch(/order number/);
+  });
+
+  it('answers a damage report instead of starting an order lookup', () => {
+    // Why: "my order arrived damaged" mentions the order, but the customer needs to know what to do
+    // about the damage; asking for an order number first sends them round in a circle.
+    expect(chat('my order arrived damaged')[0].sources).toEqual(['damaged']);
   });
 
   it('does not treat a general shipping question as an order lookup', () => {

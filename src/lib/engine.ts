@@ -111,6 +111,8 @@ const HUMAN = /\b(human|real person|a person|someone|agent|representative|operat
 const ORDER_WORDS = /\b(my order|order status|where is my|wheres my|track|tracking|has it shipped|did it ship|package|parcel|delivery status)\b/;
 const PRODUCT_WORDS = /\b(do you (have|sell|stock)|in stock|price of|how much (is|are|does)|cost of|sold out|available|looking for|recommend)\b/;
 /** "my order" alone isn't a lookup: "can I cancel my order?" has an answer. These ask where it is. */
+/** "My order arrived damaged" is about the damage, not where the order is. */
+const DAMAGE_WORDS = /\b(damaged|broken|cracked|chipped|smashed|defective|faulty|wrong item)\b/;
 const STATUS_WORDS = /\b(where is|wheres|status|track|tracking|shipped|arrived?|delivered|when will|hasn t|haven t|not received|still waiting|package|parcel)\b/;
 
 /** Words that ask about the product itself ("tell me about the napkins", "mug colors"). */
@@ -176,7 +178,7 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     if (orderNo) return out({ text: 'I can check that. What email address did you order with?', intent: 'order' }, { pending: { kind: 'order-email', number: orderNo } });
     // "where is my order" vs. "how long does shipping take": only the first needs a lookup.
     const generic = index.search(message)[0];
-    const personalStatus = has(text, /\b(my|mine|i ordered|i placed)\b/) && has(text, STATUS_WORDS);
+    const personalStatus = has(text, /\b(my|mine|i ordered|i placed)\b/) && has(text, STATUS_WORDS) && !has(text, DAMAGE_WORDS);
     if (!personalStatus && generic && generic.score >= bar(message)) return faqAnswer(generic.faq, index, s);
     return out({ text: 'Happy to check on your order. What’s your order number? It starts with FW-, like FW-10421, and it’s in your confirmation email.', intent: 'order' }, { pending: { kind: 'order-number' } });
   }

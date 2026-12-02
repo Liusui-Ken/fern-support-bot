@@ -158,6 +158,14 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     state: { ...s, ...next },
   });
 
+  // This engine reads English. Letters but no Latin ones (Chinese, Japanese, Russian…): say so, not "didn't catch that".
+  if (!/[a-z]/i.test(message) && /\p{L}/u.test(message)) {
+    return out({
+      text: `Sorry, I can only answer in English here. Could you ask in English? Or I can pass your question to the ${kb.store.name} team.`,
+      intent: 'clarify',
+      suggestions: ['Talk to a person', 'Shipping costs', 'Return policy'],
+    });
+  }
   if (!text) return out({ text: 'Sorry, I didn’t catch that. What can I help you with?', intent: 'clarify', suggestions: DEFAULT_SUGGESTIONS });
 
   // ---- answers to a question we asked

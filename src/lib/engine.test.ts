@@ -231,3 +231,19 @@ describe('the way customers actually type', () => {
     expect(chat('do you do engraving?')[0].intent).toBe('fallback');
   });
 });
+
+describe('questions the built-in engine cannot read', () => {
+  // Why: a shop owner trying the demo in Chinese saw "Sorry, I didn't catch that", which reads as
+  // broken. The engine only reads English, so it should say that and offer a person instead.
+  it('asks for English (and offers a person) when the message is in another script', () => {
+    for (const q of ['運費多少？', '我可以退貨嗎', 'Сколько стоит доставка?', '送料はいくらですか']) {
+      const [r] = chat(q);
+      expect(r.text).toMatch(/English/);
+      expect(r.suggestions).toContain('Talk to a person');
+    }
+  });
+  it('still treats emoji-only or empty messages as "didn\'t catch that"', () => {
+    expect(chat('👍')[0].text).toMatch(/didn’t catch/);
+    expect(chat('???')[0].text).toMatch(/didn’t catch/);
+  });
+});

@@ -82,6 +82,23 @@ describe('website chat', () => {
     expect(bad.status).toBe(400);
   });
 
+  it('stops one visitor after 30 chat messages a minute, without blocking anyone else', async () => {
+    // Why: with the AI plan every message costs the shop money; a script hammering the chat must hit
+    // a wall, while real customers on other connections keep getting answers.
+    const p = await serve({ trustProxy: true });
+    const send = (from: string) =>
+      fetch(p.base + '/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': from }, body: JSON.stringify({ message: 'shipping?' }) }).then((r) => r.status);
+    try {
+      const flood = [];
+      for (let i = 0; i < 31; i++) flood.push(await send('203.0.113.50'));
+      expect(flood.slice(0, 30).every((s) => s === 200)).toBe(true);
+      expect(flood[30]).toBe(429);
+      expect(await send('198.51.100.7')).toBe(200);
+    } finally {
+      p.close();
+    }
+  });
+
   it('behind a hosting proxy, limits each visitor separately so one password guesser cannot lock staff out', async () => {
     // Why: on most hosts every request arrives from the proxy's address; without the forwarded address,
     // five wrong guesses from anyone would block the whole shop's login (and everyone's chat limit).

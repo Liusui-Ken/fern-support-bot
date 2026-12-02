@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { FaqIndex, newState, reply as localReply, type BotReply } from '../src/lib/engine.ts';
 import { DEFAULT_KB, type KnowledgeBase } from '../src/lib/kb.ts';
 import { validateKb, type Channel, type Conversation } from '../src/lib/log.ts';
+import { EMAIL_RE, ORDER_NUMBER_RE } from '../src/lib/tools.ts';
 import { claudeAvailable, claudeReply, type ChatTurn } from './claude.ts';
 
 export interface AppOptions {
@@ -22,7 +23,9 @@ export interface AppOptions {
   trustProxy?: boolean;
   fetch?: typeof fetch;
   /** Replaces the live Claude call (tests). */
-  ai?: (kb: KnowledgeBase, history: ChatTurn[], onDelta: (t: string) => void) => Promise<BotReply>;
+  ai?: (kb: KnowledgeBase, history: ChatTurn[], onDelta: (t: string) => void, signal?: AbortSignal) => Promise<BotReply>;
+  /** How long a customer waits for the AI before the built-in engine answers instead. */
+  aiTimeoutMs?: number;
   now?: () => Date;
 }
 
@@ -43,7 +46,10 @@ export function createApp(opts: AppOptions) {
   const doFetch = opts.fetch ?? fetch;
   const secret = opts.secret || randomBytes(32).toString('hex');
   const useClaude = opts.mode === 'claude' || (opts.mode !== 'local' && (!!opts.ai || claudeAvailable()));
-  const ai = opts.ai ?? ((kb: KnowledgeBase, h: ChatTurn[], d: (t: string) => void) => claudeReply(kb, h, d));
+  const ai = opts.ai ?? ((kb: KnowledgeBase, h: ChatTurn[], d: (t: string) => void, signal?: AbortSignal) => claudeReply(kb, h, d, undefined, signal));
+  const aiTimeoutMs = opts.aiTimeoutMs ?? 25_000;
+  /** The last time the AI failed (bad key, no credit, timeout), for the staff dashboard. Cleared by the next success. */
+  let aiError: { at: string; message: string } | null = null;
 
   // ---------- storage: two JSON files, written atomically enough for a small shop
   mkdirSync(opts.dataDir, { recursive: true });
@@ -79,13 +85,34 @@ export function createApp(opts: AppOptions) {
     conv.messages.push({ role: 'user', text, at });
     let out: BotReply;
     if (useClaude) {
+      const abort = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let streamed = false;
       try {
-        out = await ai(kb, conv.messages.map((m) => ({ role: m.role, text: m.text })), onDelta);
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            abort.abort();
+            reject(new Error(`no answer within ${aiTimeoutMs / 1000} s`));
+          }, aiTimeoutMs);
+        });
+        const call = ai(kb, conv.messages.map((m) => ({ role: m.role, text: m.text })), (t) => {
+          if (abort.signal.aborted) return;
+          streamed = true;
+          onDelta(t);
+        }, abort.signal);
+        call.catch(() => {}); // after a timeout its late failure has nobody to report to
+        out = await Promise.race([call, timeout]);
+        aiError = null;
       } catch (e) {
-        // If the AI service is down, the shop still gets answers from the demo engine.
-        console.error('Claude unavailable, using the built-in engine:', e instanceof Error ? e.message : e);
+        // If the AI service is down, slow, out of credit or the key is wrong, the customer still gets
+        // an answer from the built-in engine, and staff see why on the dashboard.
+        const message = e instanceof Error ? e.message : String(e);
+        console.error('Claude unavailable, using the built-in engine:', message);
+        aiError = { at: now().toISOString(), message };
         out = localTurn(conv, text);
-        onDelta(out.text);
+        onDelta((streamed ? '\n\n' : '') + out.text);
+      } finally {
+        clearTimeout(timer);
       }
     } else {
       out = localTurn(conv, text);
@@ -159,10 +186,15 @@ export function createApp(opts: AppOptions) {
     const given = Buffer.from(String(req.headers['x-line-signature'] ?? ''), 'base64');
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw new HttpError(401, 'Bad signature.');
     send(res, 200, {}); // LINE wants a quick 200; replies go out through the API below
-    const events = (json(raw).events as { type: string; replyToken: string; source?: { userId?: string }; message?: { type: string; text?: string } }[]) ?? [];
+    const events = (json(raw).events as { type: string; replyToken: string; source?: { type?: string; userId?: string }; message?: { type: string; text?: string } }[]) ?? [];
     for (const ev of events) {
       if (ev.type !== 'message' || ev.message?.type !== 'text' || !ev.message.text) continue;
-      const out = await respond(`line:${ev.source?.userId ?? 'anon'}`, 'line', ev.message.text.slice(0, MAX_MESSAGE), () => {});
+      // In a group chat everyone would see the order details: order questions go to a 1:1 chat.
+      const group = ev.source?.type === 'group' || ev.source?.type === 'room';
+      const out: Pick<BotReply, 'text' | 'suggestions'> =
+        group && (EMAIL_RE.test(ev.message.text) || ORDER_NUMBER_RE.test(ev.message.text) || /\border\b/i.test(ev.message.text))
+          ? { text: 'To keep your order details private, please send me a direct message (1:1 chat) and I’ll check it there.', suggestions: [] }
+          : await respond(`line:${ev.source?.userId ?? 'anon'}`, 'line', ev.message.text.slice(0, MAX_MESSAGE), () => {});
       await doFetch('https://api.line.me/v2/bot/message/reply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.line.accessToken}` },
@@ -200,7 +232,9 @@ export function createApp(opts: AppOptions) {
     if (body.type === 1) return send(res, 200, { type: 1 }); // PING
     if (body.type === 2 && body.data?.name === 'ask') {
       const question = String(body.data.options?.find((o) => o.name === 'question')?.value ?? '').slice(0, MAX_MESSAGE);
-      send(res, 200, { type: 5 }); // "thinking…", then edit the message when the answer is ready
+      // "Thinking…", then edit the message when the answer is ready. Flag 64 makes both visible only
+      // to the person who asked: an order lookup must not show their email and tracking to the channel.
+      send(res, 200, { type: 5, data: { flags: 64 } });
       const userId = body.member?.user.id ?? body.user?.id ?? 'anon';
       const out = await respond(`discord:${userId}`, 'discord', question, () => {});
       await doFetch(`https://discord.com/api/v10/webhooks/${body.application_id}/${body.token}/messages/@original`, {
@@ -261,6 +295,7 @@ export function createApp(opts: AppOptions) {
       if (!tokenOk(req.headers.authorization)) throw new HttpError(401, 'Please sign in again.');
       if (m === 'GET' && p === '/api/admin/conversations') return send(res, 200, [...convs.values()].map(({ state: _s, ...c }) => c));
       if (m === 'GET' && p === '/api/admin/kb') return send(res, 200, kb);
+      if (m === 'GET' && p === '/api/admin/status') return send(res, 200, { mode: useClaude ? 'claude' : 'local', aiError });
       if (m === 'PUT' && p === '/api/admin/kb') {
         try {
           kb = validateKb(json(await rawBody(req)) as unknown as KnowledgeBase);

@@ -21,6 +21,8 @@ export interface Backend {
   kb(): Promise<KnowledgeBase>;
   saveKb(kb: KnowledgeBase): Promise<KnowledgeBase>;
   reset?(): Promise<void>;
+  /** Server only: the last AI failure (bad key, no credit, timeout) since the last good answer. */
+  status?(): Promise<{ aiError: { at: string; message: string } | null }>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -221,6 +223,9 @@ export class ApiBackend implements Backend {
   }
   saveKb(kb: KnowledgeBase) {
     return this.call<KnowledgeBase>('PUT', '/api/admin/kb', kb);
+  }
+  status() {
+    return this.call<{ aiError: { at: string; message: string } | null }>('GET', '/api/admin/status');
   }
 }
 

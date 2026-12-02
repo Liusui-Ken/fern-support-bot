@@ -67,6 +67,7 @@ function Desk({ onOut }: { onOut: () => void }) {
   const [kb, setKb] = useState<KnowledgeBase | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newFaq, setNewFaq] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<{ at: string; message: string } | null>(null);
   const { dark, toggle } = useTheme();
   const clearPrefill = useCallback(() => setNewFaq(null), []);
 
@@ -76,6 +77,7 @@ function Desk({ onOut }: { onOut: () => void }) {
       setConfig(c);
       setConvs(list.sort((a, b) => (a.updated < b.updated ? 1 : -1)));
       setKb(k);
+      if (backend.status) setAiError((await backend.status()).aiError);
     } catch (e) {
       if (!backend.isAdmin()) onOut();
       setError(errText(e));
@@ -113,6 +115,11 @@ function Desk({ onOut }: { onOut: () => void }) {
       </header>
       <main className="admin-main">
         {error && <div className="banner error">{error}</div>}
+        {aiError && (
+          <div className="banner error">
+            Claude isn’t answering ({aiError.message}, {new Date(aiError.at).toLocaleString()}), so customers are getting the built-in engine’s answers, in English only. Check the API key and the credit balance in your Anthropic account.
+          </div>
+        )}
         {kb && tab === 'overview' && <Overview convs={convs} kb={kb} onAddFaq={(q) => (setNewFaq(q), setTab('kb'))} onOpen={() => setTab('inbox')} />}
         {tab === 'inbox' && <Inbox convs={convs} kb={kb} />}
         {kb && tab === 'kb' && <KbEditor kb={kb} onSaved={setKb} prefill={newFaq} onPrefillUsed={clearPrefill} />}

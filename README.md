@@ -59,7 +59,7 @@ ADMIN_PASSWORD='long-password' ANTHROPIC_API_KEY=sk-ant-... npm run server   # h
 | `LINE_CHANNEL_SECRET`, `LINE_ACCESS_TOKEN` | LINE channel; webhook `/webhooks/line`. |
 | `DISCORD_PUBLIC_KEY` | Discord app; endpoint `/webhooks/discord`. Run `npm run discord:register` once with `DISCORD_APP_ID` and `DISCORD_BOT_TOKEN`. |
 | `ADMIN_PASSWORD`, `TOKEN_SECRET`, `DATA_DIR`, `PORT`, `CORS_ORIGIN` | Dashboard login and storage. |
-| `TRUST_PROXY` | Set to `1` behind a hosting proxy or load balancer, so rate limits apply per visitor. |
+| `TRUST_PROXY` | Set to `1` behind a hosting proxy or load balancer, so rate limits apply per visitor. Only when the server can't be reached directly (hosts like Railway, Render and Fly only route through their proxy): otherwise a caller can fake the header and get around the password-guessing limit. |
 
 How live mode works: the Messages API with a cached system prompt built from the knowledge base, three tools (`lookup_order`, `search_products`, `handoff_to_human`), low effort for fast chat replies, server-side refusal fallback, streamed to the widget. If the AI service fails, the built-in engine answers so customers are never left without a reply.
 

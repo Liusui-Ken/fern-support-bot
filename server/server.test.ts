@@ -157,9 +157,10 @@ describe('Discord', () => {
     expect(await (await post({ type: 1 })).json()).toEqual({ type: 1 });
   });
 
-  it('answers /ask by editing the deferred reply', async () => {
+  it('answers /ask by editing the deferred reply, visible only to the person who asked', async () => {
+    // Why: in a public channel an order lookup would show the customer's email and tracking to everyone.
     const r = await post({ type: 2, token: 'tok', application_id: 'app', data: { name: 'ask', options: [{ name: 'question', value: 'do you ship to japan?' }] }, member: { user: { id: 'D1' } } });
-    expect(await r.json()).toEqual({ type: 5 });
+    expect(await r.json()).toEqual({ type: 5, data: { flags: 64 } });
     await waitFor(() => s.outbound.length > 0);
     expect(s.outbound[0].url).toBe('https://discord.com/api/v10/webhooks/app/tok/messages/@original');
     expect(s.outbound[0].body.content).toMatch(/Japan/);
@@ -224,5 +225,92 @@ describe('live mode', () => {
     const toolResult = JSON.stringify(seen[1]);
     expect(toolResult).toContain('No order matches');
     expect(toolResult).not.toMatch(/UPS|1Z999|mug/);
+  });
+});
+
+describe('reviewer findings, 2026-12-02', () => {
+  it('answers from the built-in engine when the AI does not answer in time', async () => {
+    // Why: a stalled AI call used to leave the customer with no reply for up to half an hour.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let aborted = false;
+    const ai = (_kb: unknown, _h: unknown, _d: unknown, signal?: AbortSignal) =>
+      new Promise<never>(() => signal?.addEventListener('abort', () => (aborted = true)));
+    const s = await serve({ mode: 'claude', ai: ai as AppOptions['ai'], aiTimeoutMs: 100 });
+    const r = await chat(s.base, 'can i pay with paypal');
+    expect(r.text).toMatch(/PayPal/);
+    expect(aborted).toBe(true);
+    // …and staff can see that the AI isn't answering.
+    const login = await (await fetch(s.base + '/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'staff password' }) })).json();
+    const status = await (await fetch(s.base + '/api/admin/status', { headers: { Authorization: `Bearer ${login.token}` } })).json();
+    expect(status.aiError.message).toMatch(/no answer/);
+    s.close();
+  });
+
+  it('keeps order questions out of LINE group chats', async () => {
+    const s = await serve();
+    const raw = JSON.stringify({ events: [{ type: 'message', replyToken: 'rt-g', source: { type: 'group', userId: 'U9' }, message: { type: 'text', text: 'where is FW-10421? sam@example.com' } }] });
+    await fetch(s.base + '/webhooks/line', { method: 'POST', headers: { 'x-line-signature': createHmac('sha256', LINE_SECRET).update(raw).digest('base64') }, body: raw });
+    await waitFor(() => s.outbound.length > 0);
+    expect(s.outbound[0].body.messages[0].text).toMatch(/direct message/);
+    expect(JSON.stringify(s.outbound)).not.toMatch(/UPS|1Z999/);
+    s.close();
+  });
+});
+
+/** A scripted stand-in for the streaming API: each round streams its text, then returns the message (or throws). */
+function fakeClient(rounds: ({ stop_reason: string; content: unknown[] } | Error)[]) {
+  const seen: unknown[] = [];
+  return {
+    seen,
+    client: {
+      beta: {
+        messages: {
+          stream: (params: { messages: unknown[] }) => {
+            seen.push(structuredClone(params.messages));
+            const msg = rounds.shift()!;
+            const handlers: ((t: string) => void)[] = [];
+            return {
+              on: (_: string, h: (t: string) => void) => handlers.push(h),
+              finalMessage: async () => {
+                if (msg instanceof Error) {
+                  handlers.forEach((h) => h('Let me look that up. '));
+                  throw msg;
+                }
+                for (const b of msg.content as { type: string; text?: string }[]) if (b.type === 'text') handlers.forEach((h) => h(b.text!));
+                return msg;
+              },
+            };
+          },
+        },
+      },
+    } as unknown as Anthropic,
+  };
+}
+
+describe('live mode, reviewer findings 2026-12-02', () => {
+  it('lists questions the AI could not answer on the staff dashboard', async () => {
+    // Why: the gig promises "the questions the bot couldn't answer"; in AI mode that list was always empty.
+    const { client } = fakeClient([
+      { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'u1', name: 'note_unanswered', input: { question: 'engraving?' } }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'I don’t know, sorry.' }] },
+    ]);
+    const out = await claudeReply(DEFAULT_KB, [{ role: 'user', text: 'do you do engraving?' }], () => {}, client);
+    expect(out.intent).toBe('fallback');
+  });
+
+  it('runs at most two order lookups per customer message', async () => {
+    // Why: someone who knows a customer's email must not try dozens of order numbers in one message.
+    const calls = Array.from({ length: 6 }, (_, i) => ({ type: 'tool_use', id: `t${i}`, name: 'lookup_order', input: { order_number: `FW-1038${i}`, email: 'jo@example.com' } }));
+    const { client, seen } = fakeClient([{ stop_reason: 'tool_use', content: calls }, { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] }]);
+    await claudeReply(DEFAULT_KB, [{ role: 'user', text: 'check FW-10380 to FW-10385, jo@example.com' }], () => {}, client);
+    const results = JSON.stringify(seen[1]);
+    expect(results.match(/Only 2 order lookups/g)).toHaveLength(4);
+  });
+
+  it('does not show the customer the same words twice when a round is retried', async () => {
+    const { client } = fakeClient([new Error('bad tool json'), { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Let me look that up. Your order has shipped.' }] }]);
+    const deltas: string[] = [];
+    await claudeReply(DEFAULT_KB, [{ role: 'user', text: 'where is my order' }], (d) => deltas.push(d), client);
+    expect(deltas.join('')).toBe('Let me look that up. Your order has shipped.');
   });
 });

@@ -118,8 +118,9 @@ export const DEFAULT_KB: KnowledgeBase = {
     },
     {
       id: 'gift',
-      question: 'Do you offer gift wrapping?',
-      answer: 'Yes! Add gift wrapping for $5 at checkout and include a handwritten note. We never put prices in gift parcels. Gift cards from $25 to $250 are also available.',
+      question: 'Do you offer gift wrapping and gift cards?',
+      // No "Yes!" up front: it would also be read as the answer to "can I get a $500 gift card?".
+      answer: 'Gift wrapping is $5 at checkout, with a handwritten note, and we never put prices in gift parcels. Gift cards come in any amount from $25 to $250, are delivered by email, and can’t be returned or exchanged for cash.',
       keywords: ['gift', 'wrap', 'wrapping', 'present', 'gift card', 'voucher', 'note'],
     },
     {

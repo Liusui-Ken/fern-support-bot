@@ -3,8 +3,13 @@
 import type { KnowledgeBase, Order, Product } from './kb.ts';
 import { tokens } from './text.ts';
 
-export const ORDER_RE = /\b(?:fw[-\s]?)?(1\d{4})\b/i;
-export const EMAIL_RE = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+/** An order number in a free-text message: needs the FW- prefix, so a zip code (10001) or a
+ *  quantity ("12000 napkins") isn't taken for one. */
+export const ORDER_RE = /\bfw[-\s]?(1\d{4})\b/i;
+/** When we asked for the order number (or the AI passes one), the bare digits are enough. */
+export const ORDER_NUMBER_RE = /\b(?:fw[-\s]?)?(1\d{4})\b/i;
+/** Only characters an address can have, so "email:sam@x.com", "(sam@x.com)" and "<sam@x.com>" all work. */
+export const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/i;
 
 export type OrderResult = { ok: true; order: Order } | { ok: false; reason: 'not-found' | 'email-mismatch' };
 
@@ -13,7 +18,7 @@ export type OrderResult = { ok: true; order: Order } | { ok: false; reason: 'not
  * else's order by guessing numbers. Both failures give the same answer to the customer.
  */
 export function lookupOrder(kb: KnowledgeBase, number: string, email: string): OrderResult {
-  const m = ORDER_RE.exec(number);
+  const m = ORDER_NUMBER_RE.exec(number);
   const order = m ? kb.orders.find((o) => o.number === `FW-${m[1]}`) : undefined;
   if (!order) return { ok: false, reason: 'not-found' };
   if (order.email.toLowerCase() !== email.trim().toLowerCase()) return { ok: false, reason: 'email-mismatch' };

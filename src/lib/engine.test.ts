@@ -247,3 +247,58 @@ describe('questions the built-in engine cannot read', () => {
     expect(chat('???')[0].text).toMatch(/didn’t catch/);
   });
 });
+
+describe('reviewer findings, 2026-12-02', () => {
+  // Why: a customer abroad who is told the US price or the US delivery time pays more or waits
+  // longer than they were promised. Asking which was meant is safe; the US answer is not.
+  it.each([
+    'how much does shipping to the UK cost',
+    'how long will it take to arrive in Japan',
+    'is shipping free to Australia over $75?',
+  ])('never gives the US-only shipping answer to “%s”', (q) => {
+    const [r] = chat(q);
+    expect(r.sources).toContain('international');
+  });
+
+  it('reads “what about express?” after Canada as an international question', () => {
+    const [, r] = chat('do you ship to canada', 'what about express?');
+    expect(r.sources).toContain('international');
+    // …while the same follow-up after the US shipping question still gets the express price.
+    expect(chat('how much is shipping?', 'what about express?')[1].sources).toEqual(['shipping-cost']);
+  });
+
+  it('does not say “Yes!” to a gift card above the limit, and never offers to refund a gift card', () => {
+    expect(chat('can I get a $500 gift card?')[0].text).not.toMatch(/^Yes/);
+    expect(chat('can I get a $500 gift card?')[0].text).toMatch(/\$25 to \$250/);
+    expect(chat('can i return a gift card')[0].sources).toContain('gift');
+  });
+
+  it('lets a customer who was asked for an email move on to another question', () => {
+    // Why: repeating "I need your email" to every new question traps the customer.
+    const [, , r] = chat('where is my order', 'FW-10421', 'actually what is your return policy?');
+    expect(r.sources).toEqual(['returns']);
+    // A reply that is not a new question still gets asked for the email, with a way out.
+    const [, , again] = chat('where is my order', 'FW-10421', 'hmm');
+    expect(again.text).toMatch(/email/);
+    expect(again.suggestions).toContain('Talk to a person');
+  });
+
+  it('does not take a zip code or a quantity for an order number', () => {
+    for (const q of ['Do you ship to New York 10001?', 'Can I order 12000 napkins for my restaurant?']) expect(chat(q)[0].intent).not.toBe('order');
+    // …but still reads bare digits when the message is clearly about an order.
+    expect(chat('where is my order #10433? alex@example.com')[0].text).toMatch(/being prepared/);
+  });
+
+  it('finds the order when the email is written with punctuation around it', () => {
+    for (const q of ['FW-10421 email:sam@example.com', 'order FW-10421 (sam@example.com)', '<sam@example.com> FW-10421', 'FW-10421, sam@example.com.']) {
+      expect(chat(q)[0].text).toMatch(/has shipped/);
+    }
+  });
+
+  it('does not list other products as if it had the one asked for', () => {
+    for (const q of ['how much is the small serving bowl?', 'do you have the vase in blue?', 'do you sell linen aprons?']) {
+      expect(chat(q)[0].text).toMatch(/not sure we have exactly that/);
+    }
+    expect(chat('do you sell candles?')[0].text).toMatch(/^Here’s what we have/);
+  });
+});

@@ -3,7 +3,7 @@
 // answers fit, and hands over to a person when it doesn't know. No AI, no network, runs anywhere.
 import type { Faq, KnowledgeBase } from './kb.ts';
 import { normalize, tokens } from './text.ts';
-import { describeOrder, describeProducts, EMAIL_RE, lookupOrder, ORDER_RE, searchProducts } from './tools.ts';
+import { describeOrder, describeProducts, EMAIL_RE, lookupOrder, ORDER_NUMBER_RE, ORDER_RE, searchProducts } from './tools.ts';
 
 export type Intent = 'greeting' | 'thanks' | 'handoff' | 'order' | 'product' | 'faq' | 'clarify' | 'fallback';
 
@@ -97,8 +97,26 @@ export class FaqIndex {
     return near.length === 1 ? near[0] : w;
   }
 
+  /** The query's words as the index reads them (typos corrected). */
+  terms(query: string): string[] {
+    return [...new Set(tokens(query).map((w) => this.correct(w)))];
+  }
+
+  /**
+   * Another good match that is specifically about a word of the question which the best answer
+   * never mentions: "how much is shipping to the UK?" is about international shipping, even
+   * though "How much is shipping?" shares more words with it.
+   */
+  rival(query: string, best: Faq, need: number): Match | undefined {
+    const doc = (f: Faq) => this.docs.find((d) => d.faq === f)!;
+    const top = doc(best);
+    const others = this.search(query).filter((m) => m.faq !== best);
+    const missing = this.terms(query).filter((w) => !top.head.tf.has(w) && !top.body.tf.has(w));
+    return others.find((m) => m.score >= need / 2 && missing.some((w) => doc(m.faq).head.tf.has(w)));
+  }
+
   search(query: string): Match[] {
-    const q = [...new Set(tokens(query).map((w) => this.correct(w)))];
+    const q = this.terms(query);
     const text = normalize(query);
     const N = this.docs.length;
     const k1 = 1.4;
@@ -157,6 +175,10 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     reply: { suggestions: [], sources: [], ...r },
     state: { ...s, ...next },
   });
+  const clarify = (a: Faq, b: Faq) => {
+    const options = [a.question, b.question];
+    return out({ text: 'Just to be sure I give you the right answer, do you mean:', intent: 'clarify', suggestions: options, sources: [a.id, b.id] }, { pending: { kind: 'clarify', options } });
+  };
 
   // This engine reads English. Letters but no Latin ones (Chinese, Japanese, Russian…): say so, not "didn't catch that".
   if (!/[a-z]/i.test(message) && /\p{L}/u.test(message)) {
@@ -170,12 +192,19 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
 
   // ---- answers to a question we asked
   const p = state.pending;
-  if (p?.kind === 'order-email' || (p?.kind === 'order-number' && ORDER_RE.test(message))) {
-    const number = p.kind === 'order-email' ? p.number : ORDER_RE.exec(message)![0];
+  if (p?.kind === 'order-email' || (p?.kind === 'order-number' && ORDER_NUMBER_RE.test(message))) {
+    const number = p.kind === 'order-email' ? p.number : ORDER_NUMBER_RE.exec(message)![0];
     const email = EMAIL_RE.exec(message)?.[0];
     if (!email) {
-      if (p.kind === 'order-email' && !has(text, HUMAN)) {
-        return out({ text: 'To keep your order private, I need the email address you used when ordering.', intent: 'order' }, { pending: { kind: 'order-email', number } });
+      // A customer who moves on ("actually, what's your return policy?") gets that answer, not the
+      // same request for an email again and again.
+      const top = index.search(message)[0];
+      const movedOn = (top && top.score >= bar(message)) || has(text, PRODUCT_WORDS) || ORDER_RE.test(message);
+      if (p.kind === 'order-email' && !has(text, HUMAN) && !movedOn) {
+        return out(
+          { text: 'To keep your order private, I need the email address you used when ordering. If you’d rather not share it here, I can pass this to the team.', intent: 'order', suggestions: ['Talk to a person'] },
+          { pending: { kind: 'order-email', number } },
+        );
       }
     } else {
       return orderAnswer(kb, number, email, s);
@@ -205,7 +234,10 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
     return out({ text: 'You’re welcome! Anything else I can help with?', intent: 'thanks', suggestions: ['No, that’s all', 'Shipping costs', 'Return policy'] });
   }
 
-  const orderNo = ORDER_RE.exec(message)?.[0];
+  // Bare digits count as an order number only next to other signs of an order question, so
+  // "do you ship to New York 10001?" isn't one but "status of order 10433, my email is …" is.
+  const orderContext = EMAIL_RE.test(message) || has(text, ORDER_WORDS) || /#\s?1\d{4}\b/.test(message);
+  const orderNo = ORDER_RE.exec(message)?.[0] ?? (orderContext ? ORDER_NUMBER_RE.exec(message)?.[0] : undefined);
   if (orderNo || has(text, ORDER_WORDS)) {
     const email = EMAIL_RE.exec(message)?.[0];
     if (orderNo && email) return orderAnswer(kb, orderNo, email, s);
@@ -221,9 +253,11 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
   const faqs = index.search(message);
   const top = faqs[0];
   const need = bar(message);
-  const showProducts = () => {
+  const showProducts = (exact = true) => {
     const best = products.slice(0, has(text, /\b(what|which|show|any)\b/) ? 4 : 2);
-    return out({ text: `Here’s what we have:\n${describeProducts(best)}`, intent: 'product', suggestions: ['Shipping costs', 'Do you offer gift wrapping?', 'How do I care for stoneware?'] }, { misses: 0 });
+    // "the small serving bowl", "the vase in blue", "linen aprons": a listing of other things would read as "yes".
+    const intro = exact ? 'Here’s what we have:' : 'I’m not sure we have exactly that. Here’s the closest I found:';
+    return out({ text: `${intro}\n${describeProducts(best)}`, intent: 'product', suggestions: ['Shipping costs', 'Do you offer gift wrapping?', 'How do I care for stoneware?'] }, { misses: 0 });
   };
   // A product name in the message doesn't make it a product question: "can I return a mug?" is
   // about returns. Take the product words out and read what is left.
@@ -245,8 +279,13 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
       const about = tokens(f.question).filter((w) => shopWords.has(w));
       return !named || !about.length || about.some((w) => productWords.has(w));
     };
-    if (r && r.score >= bar(rest.join(' ')) && fits(r.faq)) return faqAnswer(r.faq, index, s);
-    if (has(text, PRODUCT_WORDS)) return showProducts();
+    if (r && r.score >= bar(rest.join(' ')) && fits(r.faq)) {
+      // "can I return a gift card?": gift cards have their own rule, so ask which was meant.
+      const other = index.rival(message, r.faq, need);
+      if (other) return clarify(r.faq, other.faq);
+      return faqAnswer(r.faq, index, s);
+    }
+    if (has(text, PRODUCT_WORDS)) return showProducts(false);
     // Asking something about a product that the knowledge base doesn't cover ("engraving"):
     // a product listing would read as "yes", so it's a "don't know".
     if (!top || top.score < need || !fits(top.faq)) unknownTopic = true;
@@ -262,10 +301,13 @@ export function reply(kb: KnowledgeBase, state: ConvState, message: string, inde
   }
   const [m1, m2] = matches;
   if (m1 && m1.score >= need && !unknownTopic) {
-    if (m2 && m2.score >= need && m2.score / m1.score >= CLOSE && m1.faq.id !== state.lastTopic) {
-      const options = [m1.faq.question, m2.faq.question];
-      return out({ text: 'Just to be sure I give you the right answer, do you mean:', intent: 'clarify', suggestions: options, sources: [m1.faq.id, m2.faq.id] }, { pending: { kind: 'clarify', options } });
-    }
+    // A one- or two-word follow-up ("what about express?" after Canada) is read with the previous
+    // question too, so the general US answer isn't given for an international customer.
+    const prevQ = kb.faqs.find((f) => f.id === state.lastTopic)?.question;
+    const shortFollowUp = prevQ && FOLLOW_UP.test(text) && tokens(message).length <= 2;
+    const r = index.rival(matches !== faqs || shortFollowUp ? `${message} ${prevQ}` : message, m1.faq, need);
+    const second = r ?? (m2 && m2.score >= need && m2.score / m1.score >= CLOSE && m1.faq.id !== state.lastTopic ? m2 : undefined);
+    if (second) return clarify(m1.faq, second.faq);
     return faqAnswer(m1.faq, index, s);
   }
 
